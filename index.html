@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tax Code Helper Pro</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;700&display=swap');
+        body { font-family: 'Sarabun', sans-serif; background-color: #f1f5f9; }
+        .chat-option-card-inline {
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            padding: 0.75rem; border-radius: 0.75rem; background: #f8fafc; border: 1px solid #e2e8f0;
+            transition: all 0.2s ease; cursor: pointer; text-align: center;
+        }
+        .chat-option-card-inline:hover { border-color: #3b82f6; background-color: #eff6ff; transform: translateY(-1px); box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #f1f5f9; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        const SAP_TAX_DATA = {
+            'V7': { id: 'V7', category: 'ภาษีซื้อขอคืนได้เต็มจำนวน', description: 'ใช้สำหรับรายการที่มีใบกำกับภาษีเต็มรูป และใช้ในกิจการที่ต้องเสีย VAT 7% โดยตรง', note: 'ต้องได้รับใบกำกับภาษีที่ถูกต้องตามมาตรา 86/4 แห่งประมวลรัษฎากร', type: 'Input VAT' },
+            'V1': { id: 'V1', category: 'ภาษีซื้อธุรกิจร่วม (คี่)', description: 'สำหรับกิจการที่มีทั้งรายได้ VAT และยกเว้น VAT (เฉลี่ยภาษีซื้อกลุ่มที่ 1)', note: 'ต้องคำนวณสัดส่วนรายได้เพื่อเฉลี่ยภาษีซื้อตอนสิ้นเดือน', type: 'Input VAT' },
+            'V2': { id: 'V2', category: 'ภาษีซื้อธุรกิจร่วม (คู่)', description: 'สำหรับการเฉลี่ยภาษีซื้อกลุ่มที่ 2 ตามการใช้งานจริง', note: 'ใช้เมื่อแยกส่วนการใช้งานของสินค้า/บริการได้ชัดเจน', type: 'Input VAT' },
+            'U7': { id: 'U7', category: 'ภาษีซื้อธุรกิจที่ยกเว้น VAT', description: 'ภาษีซื้อที่ไม่สามารถขอคืนหรือหักภาษีขายได้', note: 'ภาษีส่วนนี้ให้ถือเป็นต้นทุนของสินค้าหรือค่าใช้จ่าย', type: 'Input VAT' },
+            'VX': { id: 'VX', category: 'ไม่อยู่ในระบบภาษีมูลค่าเพิ่ม', description: 'รายการที่ไม่มี VAT หรือซื้อจากบุคคลที่ไม่จด VAT', note: 'บันทึกยอดสุทธิเป็นค่าใช้จ่ายทั้งหมดโดยไม่มีการแยกส่วนภาษี', type: 'Non-VAT' },
+            'VD': { id: 'VD', category: 'ปรับปรุงภาษีซื้อรอตัดเป็นภาษีซื้อ', description: 'ใช้ในขั้นตอนการเปลี่ยนสถานะจากภาษีรอตัดเป็นภาษีที่ใช้สิทธิได้', note: 'มักใช้ควบคู่กับการทำ Reclassification ในระบบ', type: 'Adjustment' },
+            'D7': { id: 'D7', category: 'ภาษีซื้อรอตัด (คืนได้เต็ม)', description: 'ได้รับใบกำกับภาษีแล้วแต่ยังไม่ต้องการใช้สิทธิในเดือนนี้', note: 'ภาษีซื้อสามารถใช้สิทธิได้ภายใน 6 เดือนนับแต่วันที่ออกใบกำกับภาษี', type: 'Deferred' },
+            'D1': { id: 'D1', category: 'ภาษีซื้อรอตัด (ธุรกิจร่วม-คี่)', description: 'ภาษีรอตัดสำหรับกิจการร่วมกลุ่มที่ 1', note: 'รอเฉลี่ยตามสัดส่วนรายได้เมื่อถึงกำหนด', type: 'Deferred' },
+            'D2': { id: 'D2', category: 'ภาษีซื้อรอตัด (ธุรกิจร่วม-คู่)', description: 'ภาษีรอตัดสำหรับกิจการร่วมกลุ่มที่ 2', note: 'รอการ Reclass เมื่อมีการใช้งานจริง', type: 'Deferred' },
+            'D3': { id: 'D3', category: 'VAT ต่างประเทศ (ภ.พ.36) (คี่)', description: 'ภาษีที่กิจการนำส่งแทนผู้ให้บริการต่างประเทศ (กลุ่ม 1)', note: 'ต้องนำส่งด้วยแบบ ภ.พ.36 ภายในวันที่ 7 ของเดือนถัดไป', type: 'Self-Assessment' },
+            'D4': { id: 'D4', category: 'VAT ต่างประเทศ (ภ.พ.36) (คู่)', description: 'ภาษีที่กิจการนำส่งแทนผู้ให้บริการต่างประเทศ (กลุ่ม 2)', note: 'ใบเสร็จจากกรมสรรพากรใช้แทนใบกำกับภาษีได้', type: 'Self-Assessment' },
+            'DY': { id: 'DY', category: 'ยกยอดคงเหลือภาษีซื้อรอตัด', description: 'ใช้สำหรับการยกยอดทางบัญชีหรือรายการปรับปรุงยอดคงค้าง', note: 'ตรวจสอบยอดในบัญชีแยกประเภท (GL) ให้ตรงกับรายงาน', type: 'Adjustment' }
+        };
+
+        const Icon = ({ name, size = 20, className = "" }) => {
+            useEffect(() => { if (window.lucide) window.lucide.createIcons(); }, [name]);
+            return <i data-lucide={name} className={className} style={{ width: size, height: size }}></i>;
+        };
+
+        function App() {
+            const [messages, setMessages] = useState([
+                { role: 'bot', text: 'สวัสดีค่ะ ข้อมูลรหัสภาษีทั้งหมดถูกรวบรวมไว้ที่แถบด้านขวาแล้วนะคะ' },
+                { role: 'bot', text: 'เริ่มการวิเคราะห์: รายการนี้ซื้อจาก Vendor ประเภทใดคะ?', isQuestion: true, step: 1 }
+            ]);
+            const [currentStep, setCurrentStep] = useState(1);
+            const [selections, setSelections] = useState({ vendor: null, business: null, document: null });
+            const [selectedRef, setSelectedRef] = useState(null);
+            const chatEndRef = useRef(null);
+
+            useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+
+            const handleChoice = (choice) => {
+                const updatedMessages = messages.map(m => ({ ...m, isQuestion: false }));
+                const newMessages = [...updatedMessages, { role: 'user', text: choice.label, iconName: choice.iconName }];
+                
+                if (currentStep === 1) {
+                    if (choice.id === '1.2') {
+                        setMessages([...newMessages, { role: 'bot', text: 'ผลลัพธ์: ซื้อจากผู้ประกอบการไม่มี VAT รหัสคือ:', type: 'result', results: ['VX'] }]);
+                        setCurrentStep(0);
+                    } else if (choice.id === '1.3') {
+                        setMessages([...newMessages, { role: 'bot', text: 'ผลลัพธ์: รายการจ่ายไปต่างประเทศ (ภ.พ.36) รหัสคือ:', type: 'result', results: ['D3', 'D4'] }]);
+                        setCurrentStep(0);
+                    } else {
+                        setSelections({ ...selections, vendor: '1.1' });
+                        setMessages([...newMessages, { role: 'bot', text: 'รายการนี้ใช้ในธุรกิจประเภทใดคะ?', isQuestion: true, step: 2 }]);
+                        setCurrentStep(2);
+                    }
+                } 
+                else if (currentStep === 2) {
+                    setSelections({ ...selections, business: choice.id });
+                    if (choice.id === '2.3') {
+                        setMessages([...newMessages, { role: 'bot', text: 'ผลลัพธ์: ธุรกิจยกเว้น VAT ไม่สามารถขอคืนได้ รหัสคือ:', type: 'result', results: ['U7'] }]);
+                        setCurrentStep(0);
+                    } else {
+                        setMessages([...newMessages, { role: 'bot', text: 'สถานะเอกสารในมือตอนนี้เป็นอย่างไรคะ?', isQuestion: true, step: 3 }]);
+                        setCurrentStep(3);
+                    }
+                }
+                else if (currentStep === 3) {
+                    const docId = choice.id;
+                    const { business } = selections;
+                    let results = [];
+                    if (business === '2.1') results = docId === '3.1' ? ['V7'] : ['D7'];
+                    else results = docId === '3.1' ? ['V1', 'V2'] : ['D1', 'D2'];
+                    
+                    setMessages([...newMessages, { role: 'bot', text: 'วิเคราะห์รหัสภาษีที่ถูกต้องคือ:', type: 'result', results }]);
+                    setCurrentStep(0);
+                }
+            };
+
+            const renderInlineOptions = (step) => {
+                if (step === 1) return (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-3">
+                        <button onClick={() => handleChoice({id:'1.1', label:'ซื้อในประเทศ (จด VAT)', iconName:'building'})} className="chat-option-card-inline">
+                            <Icon name="building" size={16} className="text-blue-600 mb-1" />
+                            <span className="text-[11px] font-bold">ซื้อในประเทศ</span>
+                        </button>
+                        <button onClick={() => handleChoice({id:'1.2', label:'ผู้ขายไม่จด VAT', iconName:'user-x'})} className="chat-option-card-inline">
+                            <Icon name="user-x" size={16} className="text-slate-600 mb-1" />
+                            <span className="text-[11px] font-bold">ไม่มี VAT</span>
+                        </button>
+                        <button onClick={() => handleChoice({id:'1.3', label:'จ่ายเงินไปต่างประเทศ', iconName:'globe'})} className="chat-option-card-inline">
+                            <Icon name="globe" size={16} className="text-purple-600 mb-1" />
+                            <span className="text-[11px] font-bold">ต่างประเทศ</span>
+                        </button>
+                    </div>
+                );
+                if (step === 2) return (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-3">
+                        <button onClick={() => handleChoice({id:'2.1', label:'ธุรกิจปกติ', iconName:'briefcase'})} className="chat-option-card-inline">
+                            <Icon name="briefcase" size={16} className="text-green-600 mb-1" />
+                            <span className="text-[11px] font-bold">ธุรกิจปกติ</span>
+                        </button>
+                        <button onClick={() => handleChoice({id:'2.2', label:'ธุรกิจร่วม (เฉลี่ยภาษี)', iconName:'pie-chart'})} className="chat-option-card-inline">
+                            <Icon name="pie-chart" size={16} className="text-orange-600 mb-1" />
+                            <span className="text-[11px] font-bold">ธุรกิจร่วม</span>
+                        </button>
+                        <button onClick={() => handleChoice({id:'2.3', label:'ธุรกิจยกเว้น VAT', iconName:'shield-off'})} className="chat-option-card-inline">
+                            <Icon name="shield-off" size={16} className="text-red-600 mb-1" />
+                            <span className="text-[11px] font-bold">ยกเว้น VAT</span>
+                        </button>
+                    </div>
+                );
+                if (step === 3) return (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">
+                        <button onClick={() => handleChoice({id:'3.1', label:'ใช้สิทธิได้ทันที (V)', iconName:'check-circle'})} className="chat-option-card-inline">
+                            <Icon name="check-circle" size={16} className="text-blue-600 mb-1" />
+                            <span className="text-[11px] font-bold">มีใบกำกับฯ พร้อมใช้</span>
+                        </button>
+                        <button onClick={() => handleChoice({id:'3.2', label:'ภาษีรอตัด (D)', iconName:'clock'})} className="chat-option-card-inline">
+                            <Icon name="clock" size={16} className="text-amber-600 mb-1" />
+                            <span className="text-[11px] font-bold">ภาษีซื้อรอตัด</span>
+                        </button>
+                    </div>
+                );
+            };
+
+            return (
+                <div className="h-screen flex flex-col max-w-6xl mx-auto bg-white shadow-2xl overflow-hidden">
+                    {/* Header */}
+                    <header className="bg-slate-900 text-white p-4 flex justify-between items-center shadow-md">
+                        <div className="flex items-center gap-3">
+                            <div className="bg-blue-500 p-2 rounded-lg">
+                                <Icon name="receipt" className="text-white" />
+                            </div>
+                            <div>
+                                <h1 className="font-bold text-lg leading-none">Tax Code Helper</h1>
+                                <p className="text-[10px] text-slate-400 mt-1 uppercase tracking-wider">Accounting Intelligence System</p>
+                            </div>
+                        </div>
+                        <button onClick={() => window.location.reload()} className="flex items-center gap-2 text-xs bg-slate-800 px-4 py-2 rounded-full hover:bg-slate-700 transition border border-slate-700">
+                            <Icon name="rotate-ccw" size={14} /> รีเซ็ต
+                        </button>
+                    </header>
+
+                    <div className="flex flex-1 overflow-hidden">
+                        {/* Chat Section */}
+                        <div className="flex-1 flex flex-col bg-slate-50 relative">
+                            <div className="flex-1 overflow-y-auto p-6 space-y-6 custom-scrollbar">
+                                {messages.map((msg, i) => (
+                                    <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'} animate-in fade-in slide-in-from-bottom-2 duration-300`}>
+                                        <div className={`max-w-[90%] ${msg.role === 'user' ? 'bg-blue-600 text-white rounded-tr-none' : 'bg-white border border-slate-200 rounded-tl-none'} p-4 rounded-2xl shadow-sm relative`}>
+                                            <p className="text-sm leading-relaxed">{msg.text}</p>
+                                            
+                                            {msg.isQuestion && renderInlineOptions(msg.step)}
+
+                                            {msg.type === 'result' && (
+                                                <div className="mt-4 space-y-3">
+                                                    {msg.results.map(rid => (
+                                                        <div key={rid} className="bg-blue-50 border-2 border-blue-100 p-4 rounded-xl text-slate-800">
+                                                            <div className="flex justify-between items-start mb-2">
+                                                                <span className="text-3xl font-black text-blue-600">{rid}</span>
+                                                                <span className="bg-blue-600 text-white text-[10px] px-2 py-1 rounded-full uppercase font-bold">{SAP_TAX_DATA[rid].type}</span>
+                                                            </div>
+                                                            <div className="font-bold text-sm text-slate-900">{SAP_TAX_DATA[rid].category}</div>
+                                                            <p className="text-xs text-slate-600 mt-1">{SAP_TAX_DATA[rid].description}</p>
+                                                            <div className="mt-3 pt-3 border-t border-blue-200 bg-blue-100/50 -mx-4 -mb-4 p-4 rounded-b-xl">
+                                                                <div className="flex gap-2 items-start">
+                                                                    <Icon name="lightbulb" size={14} className="text-amber-600 flex-shrink-0 mt-0.5" />
+                                                                    <div>
+                                                                        <span className="text-[10px] font-bold text-slate-700 uppercase">เกร็ดความรู้:</span>
+                                                                        <p className="text-[11px] text-slate-700 mt-0.5 leading-relaxed italic">{SAP_TAX_DATA[rid].note}</p>
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                ))}
+                                <div ref={chatEndRef} />
+                            </div>
+
+                            {currentStep === 0 && (
+                                <div className="p-4 bg-white border-t border-slate-200">
+                                    <button onClick={() => window.location.reload()} className="w-full py-3 bg-slate-900 text-white rounded-xl font-bold hover:bg-slate-800 transition flex items-center justify-center gap-3 shadow-lg">
+                                        <Icon name="plus-circle" size={18} /> เริ่มวิเคราะห์รายการใหม่
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Reference Sidebar */}
+                        <div className="w-80 border-l border-slate-200 bg-white flex flex-col">
+                            <div className="p-4 border-b border-slate-100 bg-slate-50/50">
+                                <h2 className="font-bold text-slate-800 flex items-center gap-2 text-sm">
+                                    <Icon name="list" size={16} className="text-blue-600" />
+                                    คลังรหัสภาษี
+                                </h2>
+                            </div>
+                            
+                            <div className="flex-1 overflow-y-auto p-2 custom-scrollbar">
+                                <div className="space-y-1">
+                                    {Object.entries(SAP_TAX_DATA).map(([code, data]) => (
+                                        <button 
+                                            key={code}
+                                            onClick={() => setSelectedRef(selectedRef === code ? null : code)}
+                                            className={`w-full text-left p-3 rounded-lg transition-all border ${selectedRef === code ? 'bg-blue-50 border-blue-200 ring-1 ring-blue-100 shadow-sm' : 'hover:bg-slate-50 border-transparent text-slate-600'}`}
+                                        >
+                                            <div className="flex items-center justify-between mb-1">
+                                                <span className={`text-sm font-black ${selectedRef === code ? 'text-blue-600' : 'text-slate-700'}`}>{code}</span>
+                                                <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-medium">{data.type}</span>
+                                            </div>
+                                            <div className="text-[11px] font-medium leading-tight">{data.category}</div>
+                                            
+                                            {selectedRef === code && (
+                                                <div className="mt-3 pt-3 border-t border-blue-100 animate-in fade-in zoom-in-95 duration-200">
+                                                    <p className="text-[10px] text-slate-600 mb-2 leading-relaxed">{data.description}</p>
+                                                    <div className="bg-white p-2 rounded border border-blue-50 flex gap-2">
+                                                        <Icon name="info" size={12} className="text-blue-400 flex-shrink-0 mt-0.5" />
+                                                        <p className="text-[10px] text-blue-700 leading-normal italic">{data.note}</p>
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <div className="p-4 bg-slate-900 text-white">
+                                <h3 className="text-[11px] font-bold mb-2 flex items-center gap-2 text-blue-400">
+                                    <Icon name="graduation-cap" size={14} /> 
+                                    Accounting Tips
+                                </h3>
+                                <p className="text-[10px] text-slate-400 leading-relaxed italic">
+                                    อย่าลืมตรวจสอบ "วันที่ในเอกสาร" และ "วันที่ผ่านรายการ" ให้ถูกต้องก่อนบันทึกนะคะ
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
